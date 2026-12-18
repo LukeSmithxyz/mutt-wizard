@@ -41,17 +41,32 @@ case "$(uname)" in
 	case "$(readlink -f /sbin/init)" in
 		*systemd*|*openrc*) export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus ;;
 	esac
-	# remember if a display server is running since `ps` doesn't always contain a display
-	pgrepoutput="$(pgrep -ax X\(\|org\|wayland\))"
-	displays="$(echo "$pgrepoutput" | grep -wo "[0-9]*:[0-9]\+" | sort -u)"
-	[ -z "$displays" ] && [ -d /tmp/.X11-unix ] && displays=$(cd /tmp/.X11-unix && for x in X*; do echo ":${x#X}"; done)
 
-	notify() { [ -n "$pgrepoutput" ] && for x in ${displays:-:0}; do
-			export DISPLAY="$x"
+	# For un-handled init systems, hope we have a way to reach DBus
+	if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+		notify() {
 			notify-send --app-name="mutt-wizard" -- "$1" "$2"
-		done ;}
+		}
+	else
+		notify() {
+			:
+		}
+	fi
 	;;
 esac
+
+# `/dev/tty` exists and is "writable" even if actually
+# writing to it would fail.  Hence we create a sacrificial
+# shell and learn from its (SILENT.) mistakes.
+if sh -c ': >/dev/tty' >/dev/null 2>&1; then
+	logiftty() {
+		echo >/dev/tty "$@"
+	}
+else
+	logiftty() {
+		:
+	}
+fi
 
 # Check account for new mail. Notify if there is new content.
 syncandnotify() {
@@ -66,11 +81,11 @@ syncandnotify() {
 	newcount=$(echo "$new" | sed '/^\s*$/d' | wc -l)
 	case 1 in
 		$((newcount > 5)) )
-			echo "$newcount new mails for $2." >/dev/tty
+			logiftty "$newcount new mails for $2."
 			[ -z "$MAILSYNC_MUTE" ] && notify "New Mail!" "📬 $newcount new mails in \`$2\` account."
 			;;
 		$((newcount > 0)) )
-			echo "$newcount new mail(s) for $2." >/dev/tty
+			logiftty "$newcount new mail(s) for $2."
 			[ -z "$MAILSYNC_MUTE" ] &&
 			for file in $new; do
 				# Extract and decode subject and sender from mail.
@@ -83,7 +98,7 @@ syncandnotify() {
 				notify "📧$from:" "$subject"
 			done
 			;;
-		*) echo "No new mail for $2." ;;
+		*) logiftty "No new mail for $2." ;;
 esac
 }
 
